@@ -59,6 +59,46 @@ print("\n".join(tables))
 PY
 ```
 
+## Filing conversion and source document loading
+
+From the repository root, convert every filing in `data/downloads/manifest.json` with Docling. The generated Markdown files keep the same year folders and filing names, and `data/markdown/manifest.json` maps each filing to its Markdown path:
+
+```bash
+cd backend
+uv run python ../data/convert_to_markdown.py
+```
+
+Load those Markdown files and their SEC metadata into the `source_documents` table:
+
+```bash
+uv run python -m ingest.load_source_documents
+```
+
+Both operations are safe to rerun. Markdown conversion skips existing files; the loader skips rows with an accession number already in the database. Verify the loaded count and coverage by ticker:
+
+```bash
+uv run python - <<'PY'
+from sqlalchemy import func, select
+
+from app.database.models import SourceDocument
+from app.database.session import SessionLocal
+
+with SessionLocal() as session:
+    total = session.scalar(select(func.count()).select_from(SourceDocument))
+    by_ticker = session.execute(
+        select(SourceDocument.ticker, func.count())
+        .group_by(SourceDocument.ticker)
+        .order_by(SourceDocument.ticker)
+    ).all()
+
+print(f"source_documents total: {total}")
+for ticker, count in by_ticker:
+    print(f"{ticker}: {count}")
+PY
+```
+
+For this sample corpus, expect 25 total documents and 5 for each ticker. This step stores source metadata and Markdown content only; chunk creation and Gemini embeddings are a separate ingestion step.
+
 ## Backend API and bearer authentication
 
 Start the API from `backend/`:
@@ -129,6 +169,9 @@ A live email signup/confirmation test is not part of this setup because public s
 
 ## Current check results
 
+- Docling converted all 25 manifest filings into `data/markdown/{2021..2025}/`; all 25 Markdown paths were present.
+- The source-document loader inserted 25 rows. A database query confirmed 25 total rows: 5 each for AAPL, AMZN, GOOGL, MSFT, and NVDA.
+- Docling warns that it converted these iXBRL filings as HTML without processing XBRL facts. The filing HTML text and rendered tables are present in the Markdown export.
 - Backend Ruff passed. An in-process ASGI smoke check returned `200` for `/health`, `401` for `/auth/me` without a token, and `401` for `/chat/turn` without a token. With a mocked authenticated user, `/chat/turn` returned `200` and `mode: "stub"`.
 - Frontend `pnpm lint` and `pnpm build` passed after the chat shell changes. Vite reports a bundle-size advisory (about 528 kB minified); it does not fail the build.
 - The existing backend pytest command reports no tests collected yet.
