@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useNavigate } from 'react-router-dom'
 
 import { AuthShell } from '@/auth/AuthShell'
 import { Button } from '@/components/ui/button'
@@ -75,10 +75,7 @@ export function LoginPage() {
       </form>
 
       <p className="mt-4 text-center text-sm text-muted-foreground">
-        Need an account?{' '}
-        <Link className="text-foreground underline-offset-4 hover:underline" to="/signup">
-          Sign up
-        </Link>
+        Accounts are provided by your administrator.
       </p>
     </AuthShell>
   )

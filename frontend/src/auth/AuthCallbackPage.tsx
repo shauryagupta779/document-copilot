@@ -57,8 +57,8 @@ export function AuthCallbackPage() {
           <p className="text-sm text-destructive" role="alert">
             {error}
           </p>
-          <Link className="text-sm underline underline-offset-4" to="/signup">
-            Return to sign up
+          <Link className="text-sm underline underline-offset-4" to="/login">
+            Return to sign in
           </Link>
         </div>
       ) : (

@@ -6,7 +6,6 @@ import { ProtectedRoute } from '@/auth/ProtectedRoute'
 import { PublicOnlyRoute } from '@/auth/PublicOnlyRoute'
 import { ChatPage } from '@/pages/ChatPage'
 import { LoginPage } from '@/pages/LoginPage'
-import { SignUpPage } from '@/pages/SignUpPage'
 
 function App() {
   return (
@@ -15,8 +14,8 @@ function App() {
         <Routes>
           <Route element={<PublicOnlyRoute />}>
             <Route path="/login" element={<LoginPage />} />
-            <Route path="/signup" element={<SignUpPage />} />
           </Route>
+          <Route path="/signup" element={<Navigate to="/login" replace />} />
           <Route path="/auth/callback" element={<AuthCallbackPage />} />
           <Route element={<ProtectedRoute />}>
             <Route path="/chats" element={<ChatPage />} />

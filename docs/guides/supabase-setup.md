@@ -42,9 +42,10 @@ Keep `service_role` out of git, client bundles, and frontend env files.
 
 This app uses email auth only — no Google/SSO.
 
-1. Dashboard → **Authentication** → **Providers** → **Email**. Leave Email enabled and turn on **Confirm email** to require verification before sign-in.
-2. Dashboard → **Authentication** → **URL Configuration**. Set the local **Site URL** to `http://localhost:5173` and add `http://localhost:5173/auth/callback` under **Redirect URLs**.
-3. The frontend sends new users to `/auth/callback` after they click the confirmation email. Supabase only redirects to URLs in this allow list.
+1. Dashboard → **Authentication** → **Providers** → **Email**. Leave Email enabled and keep **Confirm email** disabled for the current local setup.
+2. Dashboard → **Authentication** → **Settings**. Keep **Allow new users to sign up** disabled. Create or invite approved users through the Supabase dashboard or a trusted server-side admin flow; never put the service role key in the frontend.
+3. Dashboard → **Authentication** → **URL Configuration**. Set the local **Site URL** to `http://localhost:5173` and add `http://localhost:5173/**` under **Redirect URLs**. Local Vite uses `http`, not `https`.
+4. The frontend exposes sign-in only. With email confirmation disabled, approved users can sign in once their Supabase Auth account has been created.
 
 ## 5. Database schema management
 
