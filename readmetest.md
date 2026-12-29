@@ -99,6 +99,64 @@ PY
 
 For this sample corpus, expect 25 total documents and 5 for each ticker. This step stores source metadata and Markdown content only; chunk creation and Gemini embeddings are a separate ingestion step.
 
+## Chunking, Gemini embeddings, and vector storage
+
+The chunker reparses each local SEC HTML file using `html_local_path` in the Markdown manifest. It retains the HTML print-page breaks and SEC `Item` headings. Docling's `HybridChunker` applies token-aware splitting to the hierarchical document structure; `HierarchicalChunker` is also available for layout-only inspection. Chunks are limited to a conservative 1,536 UTF-8-byte bound, below the 2,048-token input limit for `gemini-embedding-001`. Gemini embeddings use `RETRIEVAL_DOCUMENT` and 1,536 dimensions to match the `document_chunks.embedding` pgvector column.
+
+Inspect the first chunk without calling Gemini or writing to Supabase:
+
+```bash
+cd backend
+uv run python -m ingest.chunk_and_embed \
+  --accession 0000320193-25-000079 \
+  --chunk-index 6 \
+  --dry-run
+```
+
+Write the one-chunk smoke result, or continue the rest of a filing after a partial run:
+
+```bash
+uv run python -m ingest.chunk_and_embed \
+  --accession 0000320193-25-000079 \
+  --chunk-index 6
+```
+
+Run all filings after the smoke result is reviewed:
+
+```bash
+uv run python -m ingest.chunk_and_embed --all
+```
+
+The loader skips chunk indexes that already exist, so a later full run fills in the rest. `--force` deletes existing chunks and their citations for the selected filing(s) before rebuilding; use it only when intentionally replacing an ingestion.
+
+Verify stored chunk metadata and vector width without printing document content:
+
+```bash
+uv run python - <<'PY'
+from sqlalchemy import select, text
+
+from app.database.models import DocumentChunk, SourceDocument
+from app.database.session import SessionLocal
+
+query = (
+    select(
+        SourceDocument.ticker,
+        SourceDocument.fiscal_year,
+        DocumentChunk.chunk_index,
+        DocumentChunk.page,
+        DocumentChunk.section,
+        DocumentChunk.token_count,
+        text("vector_dims(document_chunks.embedding)").label("dimensions"),
+    )
+    .join(DocumentChunk, DocumentChunk.document_id == SourceDocument.id)
+    .order_by(SourceDocument.ticker, SourceDocument.fiscal_year, DocumentChunk.chunk_index)
+)
+with SessionLocal() as session:
+    for row in session.execute(query):
+        print(row)
+PY
+```
+
 ## Backend API and bearer authentication
 
 Start the API from `backend/`:
@@ -171,6 +229,8 @@ A live email signup/confirmation test is not part of this setup because public s
 
 - Docling converted all 25 manifest filings into `data/markdown/{2021..2025}/`; all 25 Markdown paths were present.
 - The source-document loader inserted 25 rows. A database query confirmed 25 total rows: 5 each for AAPL, AMZN, GOOGL, MSFT, and NVDA.
+- A one-chunk AAPL 2025 smoke run generated a Gemini vector and wrote one row (chunk index `6`). Supabase verification returned printed page `1`, section `Item 1. Business`, nonempty chunk text, and `vector_dims(embedding) = 1536`.
+- Ruff and Python compilation passed for the ingestion scripts.
 - Docling warns that it converted these iXBRL filings as HTML without processing XBRL facts. The filing HTML text and rendered tables are present in the Markdown export.
 - Backend Ruff passed. An in-process ASGI smoke check returned `200` for `/health`, `401` for `/auth/me` without a token, and `401` for `/chat/turn` without a token. With a mocked authenticated user, `/chat/turn` returned `200` and `mode: "stub"`.
 - Frontend `pnpm lint` and `pnpm build` passed after the chat shell changes. Vite reports a bundle-size advisory (about 528 kB minified); it does not fail the build.
