@@ -32,6 +32,8 @@ pnpm-debug.log*
 
 # IDE / OS
 .vscode/
+!.vscode/
+!.vscode/settings.json
 .idea/
 .DS_Store
 Thumbs.db
