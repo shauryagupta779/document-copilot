@@ -129,6 +129,8 @@ uv run python -m ingest.chunk_and_embed --all
 
 The loader skips chunk indexes that already exist, so a later full run fills in the rest. `--force` deletes existing chunks and their citations for the selected filing(s) before rebuilding; use it only when intentionally replacing an ingestion.
 
+The embedding client spaces requests to stay below 100 calls per minute and retries Gemini `429 RESOURCE_EXHAUSTED` responses using Google's `RetryInfo` delay (up to 8 retries). If a run still stops, wait for the delay in the error and rerun `--all`; previously committed chunks are skipped. Check [AI Studio rate limits](https://aistudio.google.com/rate-limit) if errors continue, since quotas are per project and can also include per-day limits.
+
 Verify stored chunk metadata and vector width without printing document content:
 
 ```bash
