@@ -19,7 +19,7 @@ We use Supabase for **Postgres** (users, chats, source documents, chunks, embedd
 
 ## 3. Collect credentials
 
-You need these values in backend and frontend env config (exact variable names will live in each service's settings module once the app is built).
+Create `backend/.env` from `backend/.env.example` and `frontend/.env` from `frontend/.env.example`. Put the service role key and database URL only in the backend file; the frontend file contains browser-safe values only.
 
 | Value | Where to find it | Used by |
 | ----- | ---------------- | ------- |
@@ -42,9 +42,9 @@ Keep `service_role` out of git, client bundles, and frontend env files.
 
 This app uses email auth only — no Google/SSO.
 
-1. Dashboard → **Authentication** → **Providers**.
-2. Leave **Email** enabled.
-3. For local dev, you may want **Authentication** → **Email** → disable "Confirm email" so sign-up works without inbox access (re-enable for production).
+1. Dashboard → **Authentication** → **Providers** → **Email**. Leave Email enabled and turn on **Confirm email** to require verification before sign-in.
+2. Dashboard → **Authentication** → **URL Configuration**. Set the local **Site URL** to `http://localhost:5173` and add `http://localhost:5173/auth/callback` under **Redirect URLs**.
+3. The frontend sends new users to `/auth/callback` after they click the confirmation email. Supabase only redirects to URLs in this allow list.
 
 ## 5. Database schema management
 
