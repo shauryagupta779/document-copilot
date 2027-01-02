@@ -47,7 +47,8 @@ export function LoginPage() {
             required
             value={email}
             onChange={(event) => setEmail(event.target.value)}
-            placeholder="you@driftwood.com"
+            placeholder="analyst@company.com"
+            className="h-11 rounded-xl bg-slate-50/70 px-3"
           />
         </div>
 
@@ -60,22 +61,23 @@ export function LoginPage() {
             required
             value={password}
             onChange={(event) => setPassword(event.target.value)}
+            className="h-11 rounded-xl bg-slate-50/70 px-3"
           />
         </div>
 
         {error ? (
-          <p className="text-sm text-destructive" role="alert">
+          <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2.5 text-sm text-red-800" role="alert">
             {error}
           </p>
         ) : null}
 
-        <Button className="w-full" type="submit" disabled={isSubmitting}>
+        <Button className="mt-2 h-11 w-full rounded-xl bg-blue-700 hover:bg-blue-800" type="submit" disabled={isSubmitting}>
           {isSubmitting ? 'Signing in…' : 'Sign in'}
         </Button>
       </form>
 
       <p className="mt-4 text-center text-sm text-muted-foreground">
-        Accounts are provided by your administrator.
+        Access is limited to analyst accounts approved by your administrator.
       </p>
     </AuthShell>
   )
