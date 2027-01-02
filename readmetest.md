@@ -225,7 +225,17 @@ uv run python -m scripts.smoke_assistant
 
 Both scripts use an AAPL 10-K question. The assistant smoke exits nonzero if the response has missing citation markers, references a chunk outside retrieved results, or provides an excerpt that is not an exact substring of its cited chunk. Edit the query and filters in the script to ask a different question. Neither script changes database rows.
 
-The authenticated chat API persists user and assistant messages, source citations, and thread ownership in the existing chat tables. Continue a thread by sending its `thread_id` in a later request. The current frontend renders citation numbers and cited excerpts with filing, fiscal year, page, and section metadata.
+The authenticated chat API persists user and assistant messages, source citations, and thread ownership in the existing chat tables. Continue a thread by sending its `thread_id` in a later request. Each inline citation marker in the frontend opens a source drawer with the saved excerpt, full cited chunk, adjacent chunks, filing metadata, and a link to the SEC filing.
+
+Check the source-context endpoint using a chunk ID from a chat response:
+
+```bash
+curl -i -G "http://localhost:8000/chat/citations/$CHUNK_ID/context" \
+  -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+  --data-urlencode 'radius=1'
+```
+
+Manual trust UI check: sign in, ask a question, then click each `[n]` marker in the answer. Confirm the drawer highlights the cited excerpt, shows its full passage and neighboring filing chunks, and opens the SEC filing link in a new tab. Close with Escape or the close button, then open a different citation and verify the drawer refreshes to that chunk.
 
 ## Frontend build and lint
 

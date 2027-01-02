@@ -1,11 +1,12 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import func, select
 from starlette.concurrency import run_in_threadpool
 
 from app.assistant.agent import answer_question
+from app.assistant.tools import load_citation_context
 from app.auth.dependencies import CurrentUser, get_current_user
 from app.database.models import (
     ChatMessage,
@@ -18,9 +19,28 @@ from app.database.session import SessionLocal
 from app.grounding.validator import validate_grounded_answer
 from app.retrieval.retriever import DocumentRetriever
 from app.retrieval.types import RetrievedPassage
-from app.schemas.chat import ChatTurnRequest, ChatTurnResponse, CitationResponse
+from app.schemas.chat import (
+    ChatTurnRequest,
+    ChatTurnResponse,
+    CitationContextResponse,
+    CitationResponse,
+)
 
 router = APIRouter(prefix="/chat", tags=["chat"])
+
+
+@router.get("/citations/{chunk_id}/context", response_model=CitationContextResponse)
+async def get_citation_context(
+    chunk_id: UUID,
+    _user: Annotated[CurrentUser, Depends(get_current_user)],
+    radius: Annotated[int, Query(ge=0, le=3)] = 1,
+) -> CitationContextResponse:
+    context = await run_in_threadpool(load_citation_context, chunk_id, radius=radius)
+    if context is None:
+        raise HTTPException(
+            status_code=404, detail="Citation source passage not found."
+        )
+    return context
 
 
 @router.post("/turn", response_model=ChatTurnResponse)

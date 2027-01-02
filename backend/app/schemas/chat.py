@@ -27,3 +27,23 @@ class ChatTurnResponse(BaseModel):
     thread_id: UUID
     citations: list[CitationResponse] = Field(default_factory=list)
     insufficient_evidence: bool = False
+
+
+class CitationContextChunk(BaseModel):
+    chunk_id: UUID
+    chunk_index: int
+    role: str
+    text: str
+    page: str | None = None
+    section: str | None = None
+
+
+class CitationContextResponse(BaseModel):
+    anchor_chunk_id: UUID
+    document_id: UUID
+    ticker: str
+    company_name: str | None
+    form: str
+    filing_date: str
+    source_url: str
+    chunks: list[CitationContextChunk]

@@ -4,6 +4,8 @@ import { ArrowUp, FileSearch, MessageSquareText, Plus, Sparkles } from 'lucide-r
 
 import { useAuth } from '@/auth/useAuth'
 import { Button } from '@/components/ui/button'
+import { AssistantAnswer } from '@/components/chat/AssistantAnswer'
+import { SourcePassageDialog, type SourceCitation } from '@/components/chat/SourcePassageDialog'
 import { auth } from '@/lib/auth'
 import { api } from '@/lib/api'
 import { ApiError } from '@/lib/http'
@@ -12,27 +14,14 @@ type ChatMessage = {
   id: string
   role: 'assistant' | 'user'
   content: string
-  citations?: ChatCitation[]
-}
-
-type ChatCitation = {
-  citation_index: number
-  chunk_id: string
-  ticker: string
-  company_name: string | null
-  form: string
-  filing_date: string
-  fiscal_year: number | null
-  page: string | null
-  section: string | null
-  excerpt: string
+  citations?: SourceCitation[]
 }
 
 type ChatTurnResponse = {
   message: string
   mode: 'grounded'
   thread_id: string
-  citations: ChatCitation[]
+  citations: SourceCitation[]
   insufficient_evidence: boolean
 }
 
@@ -48,6 +37,7 @@ export function ChatPage() {
   const { session } = useAuth()
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [threadId, setThreadId] = useState<string | null>(null)
+  const [selectedCitation, setSelectedCitation] = useState<SourceCitation | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [isSending, setIsSending] = useState(false)
@@ -118,6 +108,7 @@ export function ChatPage() {
           onClick={() => {
             setMessages([])
             setThreadId(null)
+            setSelectedCitation(null)
             setError(null)
           }}
         >
@@ -203,24 +194,16 @@ export function ChatPage() {
                     <p className="mb-1 text-sm font-medium">
                       {message.role === 'assistant' ? 'Document Copilot' : 'You'}
                     </p>
-                    <p className="whitespace-pre-wrap text-sm leading-6 text-foreground/90">
-                      {message.content}
-                    </p>
-                    {message.citations?.length ? (
-                      <div className="mt-3 space-y-2">
-                        {message.citations.map((citation) => (
-                          <div key={citation.citation_index} className="rounded-lg border bg-muted/30 p-3 text-xs">
-                            <p className="font-medium">
-                              [{citation.citation_index}] {citation.ticker} {citation.form}
-                              {citation.fiscal_year ? ` FY${citation.fiscal_year}` : ''}
-                              {citation.page ? ` · page ${citation.page}` : ''}
-                              {citation.section ? ` · ${citation.section}` : ''}
-                            </p>
-                            <p className="mt-1 leading-5 text-muted-foreground">“{citation.excerpt}”</p>
-                          </div>
-                        ))}
-                      </div>
-                    ) : null}
+                    {message.role === 'assistant' ? (
+                      <AssistantAnswer
+                        answer={message.content}
+                        citations={message.citations ?? []}
+                        selectedCitationIndex={selectedCitation?.citation_index ?? null}
+                        onSelectCitation={setSelectedCitation}
+                      />
+                    ) : (
+                      <p className="whitespace-pre-wrap text-sm leading-6 text-foreground/90">{message.content}</p>
+                    )}
                   </div>
                 </article>
               ))}
@@ -229,6 +212,11 @@ export function ChatPage() {
             </div>
           )}
         </div>
+
+        <SourcePassageDialog
+          citation={selectedCitation}
+          onClose={() => setSelectedCitation(null)}
+        />
 
         <div className="border-t bg-background px-4 py-4 sm:px-6">
           <form
