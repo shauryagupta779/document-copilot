@@ -12,11 +12,28 @@ type ChatMessage = {
   id: string
   role: 'assistant' | 'user'
   content: string
+  citations?: ChatCitation[]
+}
+
+type ChatCitation = {
+  citation_index: number
+  chunk_id: string
+  ticker: string
+  company_name: string | null
+  form: string
+  filing_date: string
+  fiscal_year: number | null
+  page: string | null
+  section: string | null
+  excerpt: string
 }
 
 type ChatTurnResponse = {
   message: string
-  mode: 'stub'
+  mode: 'grounded'
+  thread_id: string
+  citations: ChatCitation[]
+  insufficient_evidence: boolean
 }
 
 const suggestions = [
@@ -30,6 +47,7 @@ export function ChatPage() {
   const navigate = useNavigate()
   const { session } = useAuth()
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [threadId, setThreadId] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [isSending, setIsSending] = useState(false)
@@ -65,10 +83,14 @@ export function ChatPage() {
     setIsSending(true)
 
     try {
-      const response = await api.post<ChatTurnResponse>('/chat/turn', { message: content })
+      const response = await api.post<ChatTurnResponse>('/chat/turn', {
+        message: content,
+        ...(threadId ? { thread_id: threadId } : {}),
+      })
+      setThreadId(response.thread_id)
       setMessages((current) => [
         ...current,
-        { id: crypto.randomUUID(), role: 'assistant', content: response.message },
+        { id: crypto.randomUUID(), role: 'assistant', content: response.message, citations: response.citations },
       ])
     } catch (requestError) {
       const message = requestError instanceof ApiError
@@ -95,6 +117,7 @@ export function ChatPage() {
           className="mt-7 w-full justify-start gap-2 bg-background"
           onClick={() => {
             setMessages([])
+            setThreadId(null)
             setError(null)
           }}
         >
@@ -152,8 +175,8 @@ export function ChatPage() {
                 What would you like to learn from your filings?
               </h1>
               <p className="mt-4 max-w-xl text-sm leading-6 text-muted-foreground">
-                Ask about company disclosures, risks, and reported results. Grounded answers with
-                filing citations are being connected next.
+                Ask about company disclosures, risks, and reported results. Answers cite the
+                filing passages used to support them.
               </p>
               <div className="mt-9 grid w-full gap-2 sm:grid-cols-2">
                 {suggestions.map((suggestion) => (
@@ -183,6 +206,21 @@ export function ChatPage() {
                     <p className="whitespace-pre-wrap text-sm leading-6 text-foreground/90">
                       {message.content}
                     </p>
+                    {message.citations?.length ? (
+                      <div className="mt-3 space-y-2">
+                        {message.citations.map((citation) => (
+                          <div key={citation.citation_index} className="rounded-lg border bg-muted/30 p-3 text-xs">
+                            <p className="font-medium">
+                              [{citation.citation_index}] {citation.ticker} {citation.form}
+                              {citation.fiscal_year ? ` FY${citation.fiscal_year}` : ''}
+                              {citation.page ? ` · page ${citation.page}` : ''}
+                              {citation.section ? ` · ${citation.section}` : ''}
+                            </p>
+                            <p className="mt-1 leading-5 text-muted-foreground">“{citation.excerpt}”</p>
+                          </div>
+                        ))}
+                      </div>
+                    ) : null}
                   </div>
                 </article>
               ))}
@@ -228,7 +266,7 @@ export function ChatPage() {
               </Button>
             </div>
             <p className="mt-2 text-center text-xs text-muted-foreground">
-              Prototype chat response only. Do not use it as research until sources are connected.
+              Answers are grounded in indexed SEC filings. Check the cited passages for context.
             </p>
           </form>
         </div>

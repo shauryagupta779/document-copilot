@@ -193,7 +193,7 @@ curl -i \
   http://localhost:8000/auth/me
 ```
 
-Set `SUPABASE_ACCESS_TOKEN` only in your local shell. Do not commit it. The authenticated chat request returns a clearly marked stub message until Gemini and document retrieval are connected:
+Set `SUPABASE_ACCESS_TOKEN` only in your local shell. Do not commit it. The authenticated chat request uses Gemini hybrid retrieval and returns a grounded answer with citation metadata. The first request creates a persisted thread; later requests can continue it by passing the returned `thread_id`:
 
 ```bash
 curl -i -X POST http://localhost:8000/chat/turn \
@@ -201,6 +201,31 @@ curl -i -X POST http://localhost:8000/chat/turn \
   -H 'Content-Type: application/json' \
   -d '{"message":"How did Apple describe Services?"}'
 ```
+
+## Frontend build and lint
+
+The chat response contains `message`, `thread_id`, `citations`, and `insufficient_evidence`. Each citation has an inline `[n]` index, source chunk ID, filing metadata, and a verbatim excerpt. The backend checks markers, retrieved chunk IDs, exact excerpts, and asks Gemini to verify each cited claim against its source passage. It retries once when validation fails; if it cannot verify the second response, it returns HTTP 502. Supported answers require an additional Gemini validation request. An empty or unrelated corpus query returns an insufficient-evidence answer without citations.
+
+## Hybrid retrieval and grounded answers
+
+Retrieval embeds each question with Gemini `RETRIEVAL_QUERY` at 1,536 dimensions, runs pgvector cosine search and PostgreSQL full-text search, then fuses the ranked lists with reciprocal rank fusion. The lexical rank is PostgreSQL `ts_rank_cd` over the generated `search_vector`; PostgreSQL BM25 is not installed in this database.
+
+Run a retrieval smoke query (needs Gemini credentials and stored chunk embeddings):
+
+```bash
+cd backend
+uv run python -m scripts.smoke_retrieval
+```
+
+Run the Gemini answer and citation-contract smoke check:
+
+```bash
+uv run python -m scripts.smoke_assistant
+```
+
+Both scripts use an AAPL 10-K question. The assistant smoke exits nonzero if the response has missing citation markers, references a chunk outside retrieved results, or provides an excerpt that is not an exact substring of its cited chunk. Edit the query and filters in the script to ask a different question. Neither script changes database rows.
+
+The authenticated chat API persists user and assistant messages, source citations, and thread ownership in the existing chat tables. Continue a thread by sending its `thread_id` in a later request. The current frontend renders citation numbers and cited excerpts with filing, fiscal year, page, and section metadata.
 
 ## Frontend build and lint
 
@@ -223,7 +248,7 @@ Supabase is configured for invite-only accounts: **Allow new users to sign up** 
 3. Sign in with an approved Supabase user; `/chats` should load.
 4. Sign out; opening `/chats` should redirect to `/login` again.
 5. Confirm the backend rejects `/auth/me` without a token and accepts it with that user's valid token.
-6. Submit a prompt on `/chats`; it should call the protected `/chat/turn` endpoint and show the stub response. This confirms the UI-to-API auth path; it does not test Gemini, retrieval, saved conversation history, or citations.
+6. Submit a prompt on `/chats`; it calls the protected `/chat/turn` endpoint and shows the Gemini answer and source citations. Follow-up prompts use the returned thread id.
 
 A live email signup/confirmation test is not part of this setup because public signup and email confirmation are disabled.
 
@@ -234,6 +259,8 @@ A live email signup/confirmation test is not part of this setup because public s
 - A one-chunk AAPL 2025 smoke run generated a Gemini vector and wrote one row (chunk index `6`). Supabase verification returned printed page `1`, section `Item 1. Business`, nonempty chunk text, and `vector_dims(embedding) = 1536`.
 - Ruff and Python compilation passed for the ingestion scripts.
 - Docling warns that it converted these iXBRL filings as HTML without processing XBRL facts. The filing HTML text and rendered tables are present in the Markdown export.
-- Backend Ruff passed. An in-process ASGI smoke check returned `200` for `/health`, `401` for `/auth/me` without a token, and `401` for `/chat/turn` without a token. With a mocked authenticated user, `/chat/turn` returned `200` and `mode: "stub"`.
+- Backend Ruff passed. An in-process ASGI smoke check returned `200` for `/health`, `401` for `/auth/me` without a token, and `401` for `/chat/turn` without a token. (Historical result, before retrieval and Gemini were connected.)
 - Frontend `pnpm lint` and `pnpm build` passed after the chat shell changes. Vite reports a bundle-size advisory (about 528 kB minified); it does not fail the build.
 - The existing backend pytest command reports no tests collected yet.
+- Retrieval and assistant modules compile and import; Ruff passes on `backend/app` and `backend/scripts`. Frontend lint and production build pass with the same non-blocking bundle-size advisory.
+- The live retrieval and assistant smoke commands above were not run during this implementation because they call the Gemini API and Supabase; run them when you want to spend API quota and verify against the current database.

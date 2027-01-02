@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     gemini_embedding_model: str = "gemini-embedding-001"
     gemini_embedding_dimensions: int = EMBEDDING_DIMENSIONS
 
+    retrieval_candidate_k: int = 40
+    retrieval_top_k: int = 8
+    retrieval_rrf_k: int = 60
+    retrieval_fts_config: str = "english"
+
     allowed_origins: str = "http://localhost:5173"
 
     @model_validator(mode="after")
