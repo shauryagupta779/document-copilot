@@ -10,7 +10,12 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.database.models import DocumentChunk, MessageCitation, SourceDocument
+from app.database.models import (
+    DocumentChunk,
+    DocumentTable,
+    MessageCitation,
+    SourceDocument,
+)
 from app.database.models.constants import EMBEDDING_DIMENSIONS
 from ingest.chunking import (
     CHUNK_MAX_TOKEN_BOUND,
@@ -34,7 +39,9 @@ def _filing_metadata(document: SourceDocument) -> dict[str, str | int | None]:
         "company_name": document.company_name,
         "form": document.form,
         "filing_date": document.filing_date.isoformat(),
-        "report_date": document.report_date.isoformat() if document.report_date else None,
+        "report_date": document.report_date.isoformat()
+        if document.report_date
+        else None,
         "fiscal_year": document.fiscal_year,
         "accession_number": document.accession_number,
         "primary_document": document.primary_document,
@@ -54,8 +61,61 @@ def _existing_chunk_indexes(session: Session, document_id: UUID) -> set[int]:
 
 def _delete_document_chunks(session: Session, document_id: UUID) -> None:
     chunk_ids = select(DocumentChunk.id).where(DocumentChunk.document_id == document_id)
-    session.execute(delete(MessageCitation).where(MessageCitation.chunk_id.in_(chunk_ids)))
-    session.execute(delete(DocumentChunk).where(DocumentChunk.document_id == document_id))
+    session.execute(
+        delete(MessageCitation).where(MessageCitation.chunk_id.in_(chunk_ids))
+    )
+    session.execute(
+        delete(DocumentChunk).where(DocumentChunk.document_id == document_id)
+    )
+    session.execute(
+        delete(DocumentTable).where(DocumentTable.document_id == document_id)
+    )
+
+
+def _ensure_document_tables(
+    session: Session,
+    document_id: UUID,
+    records: list,
+) -> dict[int, str]:
+    tables_by_index: dict[int, dict] = {}
+    for record in records:
+        metadata = record.chunk_metadata
+        table_data = metadata.get("table")
+        table_index = metadata.get("table_index")
+        if (
+            metadata.get("chunk_kind") == "table_row"
+            and isinstance(table_data, dict)
+            and isinstance(table_index, int)
+        ):
+            tables_by_index.setdefault(table_index, table_data)
+
+    if not tables_by_index:
+        return {}
+
+    existing = {
+        table_index: str(table_id)
+        for table_index, table_id in session.execute(
+            select(DocumentTable.table_index, DocumentTable.id).where(
+                DocumentTable.document_id == document_id
+            )
+        )
+    }
+    for table_index, table_data in tables_by_index.items():
+        if table_index in existing:
+            continue
+        row = DocumentTable(
+            document_id=document_id,
+            table_index=table_index,
+            title=table_data.get("title"),
+            units=table_data.get("units"),
+            markdown=table_data["markdown"],
+            table_data=table_data,
+            source_html_hash=table_data["source_html_hash"],
+        )
+        session.add(row)
+        session.flush()
+        existing[table_index] = str(row.id)
+    return existing
 
 
 def ingest_document(
@@ -83,7 +143,9 @@ def ingest_document(
         return 0
 
     existing = set() if force else _existing_chunk_indexes(session, document.id)
-    pending_records = [record for record in records if record.chunk_index not in existing]
+    pending_records = [
+        record for record in records if record.chunk_index not in existing
+    ]
     print(
         f"  {len(records)} chunk(s) prepared; {len(pending_records)} need embeddings; "
         f"max conservative token bound={max(record.token_count for record in records)} "
@@ -95,6 +157,11 @@ def ingest_document(
         print(f"  sample preview={sample.text[:180]!r}")
         return len(pending_records)
     if not pending_records:
+        if any(
+            record.chunk_metadata.get("chunk_kind") == "table_row" for record in records
+        ):
+            _ensure_document_tables(session, document.id, records)
+            session.commit()
         print("  All prepared chunk indexes already exist")
         return 0
 
@@ -102,11 +169,17 @@ def ingest_document(
     if len(vectors) != len(pending_records):
         raise ValueError("Gemini vector count does not match pending chunk count")
 
+    table_ids = _ensure_document_tables(session, document.id, records)
     for record, embedding in zip(pending_records, vectors, strict=True):
         if len(embedding) != EMBEDDING_DIMENSIONS:
             raise ValueError(
                 f"Expected {EMBEDDING_DIMENSIONS} dimensions, got {len(embedding)}"
             )
+        metadata = dict(record.chunk_metadata)
+        table_index = metadata.get("table_index")
+        metadata.pop("table", None)
+        if isinstance(table_index, int) and table_index in table_ids:
+            metadata["table_id"] = table_ids[table_index]
         session.add(
             DocumentChunk(
                 document_id=document.id,
@@ -116,7 +189,7 @@ def ingest_document(
                 text=record.text,
                 embedding=embedding,
                 token_count=record.token_count,
-                chunk_metadata=record.chunk_metadata,
+                chunk_metadata=metadata,
             )
         )
     session.commit()
@@ -170,12 +243,24 @@ def ingest_accessions(
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__)
     target = parser.add_mutually_exclusive_group(required=True)
-    target.add_argument("--accession", help="Process one filing by SEC accession number")
-    target.add_argument("--all", action="store_true", help="Process every manifest filing")
-    parser.add_argument("--max-chunks", type=int, help="Limit chunks per document for a smoke run")
-    parser.add_argument("--chunk-index", type=int, help="Select one stable chunk index for inspection")
-    parser.add_argument("--dry-run", action="store_true", help="Chunk without Gemini or database writes")
-    parser.add_argument("--force", action="store_true", help="Delete existing chunks before rebuilding")
+    target.add_argument(
+        "--accession", help="Process one filing by SEC accession number"
+    )
+    target.add_argument(
+        "--all", action="store_true", help="Process every manifest filing"
+    )
+    parser.add_argument(
+        "--max-chunks", type=int, help="Limit chunks per document for a smoke run"
+    )
+    parser.add_argument(
+        "--chunk-index", type=int, help="Select one stable chunk index for inspection"
+    )
+    parser.add_argument(
+        "--dry-run", action="store_true", help="Chunk without Gemini or database writes"
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="Delete existing chunks before rebuilding"
+    )
     return parser
 
 

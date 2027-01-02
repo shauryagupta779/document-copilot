@@ -1,3 +1,5 @@
+from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, Field
@@ -38,6 +40,14 @@ class CitationContextChunk(BaseModel):
     section: str | None = None
 
 
+class CitationContextTable(BaseModel):
+    table_index: int
+    title: str | None
+    units: str | None
+    markdown: str
+    table_data: dict
+
+
 class CitationContextResponse(BaseModel):
     anchor_chunk_id: UUID
     document_id: UUID
@@ -47,3 +57,28 @@ class CitationContextResponse(BaseModel):
     filing_date: str
     source_url: str
     chunks: list[CitationContextChunk]
+    table: CitationContextTable | None = None
+
+
+class ThreadSummary(BaseModel):
+    id: UUID
+    title: str
+    created_at: datetime
+    updated_at: datetime
+
+
+class ThreadListResponse(BaseModel):
+    threads: list[ThreadSummary]
+
+
+class HistoryMessage(BaseModel):
+    id: UUID
+    role: Literal["user", "assistant"]
+    content: str
+    citations: list[CitationResponse] = Field(default_factory=list)
+
+
+class ThreadHistoryResponse(BaseModel):
+    thread_id: UUID
+    title: str
+    messages: list[HistoryMessage]

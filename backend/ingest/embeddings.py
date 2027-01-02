@@ -22,7 +22,9 @@ def _retry_after_seconds(error: APIError, attempt: int) -> float:
     error_body = response_details.get("error", response_details)
     details = error_body.get("details", []) if isinstance(error_body, dict) else []
     for detail in details:
-        if not isinstance(detail, dict) or not detail.get("@type", "").endswith("RetryInfo"):
+        if not isinstance(detail, dict) or not detail.get("@type", "").endswith(
+            "RetryInfo"
+        ):
             continue
         retry_delay = detail.get("retryDelay", "")
         match = re.fullmatch(r"(\d+(?:\.\d+)?)s", retry_delay)
@@ -31,7 +33,9 @@ def _retry_after_seconds(error: APIError, attempt: int) -> float:
     return min(2**attempt, 60)
 
 
-def embed_texts(texts: list[str], *, batch_size: int = EMBED_BATCH_SIZE) -> list[list[float]]:
+def embed_texts(
+    texts: list[str], *, batch_size: int = EMBED_BATCH_SIZE
+) -> list[list[float]]:
     if not texts:
         return []
     if batch_size < 1:

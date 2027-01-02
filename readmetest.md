@@ -129,6 +129,8 @@ uv run python -m ingest.chunk_and_embed --all
 
 The loader skips chunk indexes that already exist, so a later full run fills in the rest. `--force` deletes existing chunks and their citations for the selected filing(s) before rebuilding; use it only when intentionally replacing an ingestion.
 
+Full ingestion also extracts SEC/iXBRL financial tables into `document_tables` and adds row-level table chunks for retrieval. The one-chunk/selected-chunk inspection commands do not append normalized tables. Existing filings need a later full ingestion run to add these rows; existing chunk indexes are skipped, but Gemini quota still applies to missing chunks.
+
 The embedding client spaces requests to stay below 100 calls per minute and retries Gemini `429 RESOURCE_EXHAUSTED` responses using Google's `RetryInfo` delay (up to 8 retries). If a run still stops, wait for the delay in the error and rerun `--all`; previously committed chunks are skipped. Check [AI Studio rate limits](https://aistudio.google.com/rate-limit) if errors continue, since quotas are per project and can also include per-day limits.
 
 Verify stored chunk metadata and vector width without printing document content:
@@ -185,6 +187,15 @@ curl -i -X POST http://localhost:8000/chat/turn \
   -d '{"message":"How did Apple describe Services?"}'
 ```
 
+The browser uses the SSE route `POST /chat/stream`. To inspect its event stream with curl, append `-N` (and include a valid bearer token):
+
+```bash
+curl -N -X POST http://localhost:8000/chat/stream \
+  -H "Authorization: Bearer $SUPABASE_ACCESS_TOKEN" \
+  -H 'Content-Type: application/json' \
+  -d '{"message":"How did Apple describe Services?"}'
+```
+
 `/health` should return `200`; `/auth/me` and `/chat/turn` should return `401` without a bearer token. After signing in with an approved Supabase Auth account, an authorized `/auth/me` request should return that account's id and email:
 
 ```bash
@@ -202,7 +213,7 @@ curl -i -X POST http://localhost:8000/chat/turn \
   -d '{"message":"How did Apple describe Services?"}'
 ```
 
-## Frontend build and lint
+## Grounded chat response
 
 The chat response contains `message`, `thread_id`, `citations`, and `insufficient_evidence`. Each citation has an inline `[n]` index, source chunk ID, filing metadata, and a verbatim excerpt. The backend checks markers, retrieved chunk IDs, exact excerpts, and asks Gemini to verify each cited claim against its source passage. It retries once when validation fails; if it cannot verify the second response, it returns HTTP 502. Supported answers require an additional Gemini validation request. An empty or unrelated corpus query returns an insufficient-evidence answer without citations.
 
@@ -258,7 +269,8 @@ Supabase is configured for invite-only accounts: **Allow new users to sign up** 
 3. Sign in with an approved Supabase user; `/chats` should load.
 4. Sign out; opening `/chats` should redirect to `/login` again.
 5. Confirm the backend rejects `/auth/me` without a token and accepts it with that user's valid token.
-6. Submit a prompt on `/chats`; it calls the protected `/chat/turn` endpoint and shows the Gemini answer and source citations. Follow-up prompts use the returned thread id.
+6. Submit a prompt on `/chats`; it calls the protected `/chat/stream` endpoint, shows retrieval/grounding progress, then progressively displays the verified Gemini answer and source citations. Follow-up prompts use the returned thread id.
+7. Refresh the page and confirm the saved conversation appears under Recent chats. Open it and confirm prior turns and clickable citations return.
 
 A live email signup/confirmation test is not part of this setup because public signup and email confirmation are disabled.
 
@@ -271,6 +283,7 @@ A live email signup/confirmation test is not part of this setup because public s
 - Docling warns that it converted these iXBRL filings as HTML without processing XBRL facts. The filing HTML text and rendered tables are present in the Markdown export.
 - Backend Ruff passed. An in-process ASGI smoke check returned `200` for `/health`, `401` for `/auth/me` without a token, and `401` for `/chat/turn` without a token. (Historical result, before retrieval and Gemini were connected.)
 - Frontend `pnpm lint` and `pnpm build` passed after the chat shell changes. Vite reports a bundle-size advisory (about 528 kB minified); it does not fail the build.
-- The existing backend pytest command reports no tests collected yet.
-- Retrieval and assistant modules compile and import; Ruff passes on `backend/app` and `backend/scripts`. Frontend lint and production build pass with the same non-blocking bundle-size advisory.
+- Backend Ruff and compilation pass; the SEC/iXBRL normalization checks and chat-thread ownership/list/stream route checks pass (10 tests total).
+- Frontend lint and production build pass. Vite reports a non-blocking bundle-size advisory.
+- The local database was not reingested after adding table normalization. Existing chunks remain available; a later full `--all` run adds missing table rows and structured table records.
 - The live retrieval and assistant smoke commands above were not run during this implementation because they call the Gemini API and Supabase; run them when you want to spend API quota and verify against the current database.

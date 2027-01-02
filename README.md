@@ -45,11 +45,49 @@ Install these before setting up `backend/` or `frontend/`:
 | [Node.js](https://nodejs.org/) | 20+ (LTS) | Frontend toolchain | nodejs.org or `nvm install --lts` |
 | [pnpm](https://pnpm.io/installation) | latest | Frontend package manager | `corepack enable && corepack prepare pnpm@latest --activate` |
 
-You also need accounts/keys for external services once the app is wired up. Start with [docs/guides/supabase-setup.md](docs/guides/supabase-setup.md) (account + project), then create a Gemini API key in [Google AI Studio](https://aistudio.google.com/app/apikey) when the LLM layer is wired up.
+You also need a Supabase project and a Gemini API key from [Google AI Studio](https://aistudio.google.com/app/apikey).
 
 ## Running locally
 
-To be added during the build. Setup guides:
+Copy the example environment files and fill in the Supabase, PostgreSQL, and Gemini values described in each file:
+
+~~~bash
+cp backend/.env.example backend/.env
+cp frontend/.env.example frontend/.env
+~~~
+
+Install dependencies:
+
+~~~bash
+cd backend
+uv sync
+cd ../frontend
+pnpm install --frozen-lockfile
+~~~
+
+Run the backend and frontend in separate terminals:
+
+~~~bash
+cd backend
+uv run uvicorn app.main:app --reload
+~~~
+
+~~~bash
+cd frontend
+pnpm dev
+~~~
+
+Open the Vite URL, usually http://localhost:5173. Sign in with an approved Supabase Auth account. Check migrations before applying them:
+
+~~~bash
+cd backend
+uv run alembic current
+uv run alembic heads
+~~~
+
+If the database is behind, apply the pending migrations with uv run alembic upgrade head. For setup, ingestion, and chat checks, see readmetest.md.
+
+Setup guides:
 
 - [Supabase](docs/guides/supabase-setup.md) — account, hosted project (dashboard or CLI)
 - [Backend](docs/guides/backend-setup.md)

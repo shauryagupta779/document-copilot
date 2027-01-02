@@ -5,9 +5,13 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import joinedload
 
-from app.database.models import DocumentChunk
+from app.database.models import DocumentChunk, DocumentTable
 from app.database.session import SessionLocal
-from app.schemas.chat import CitationContextChunk, CitationContextResponse
+from app.schemas.chat import (
+    CitationContextChunk,
+    CitationContextResponse,
+    CitationContextTable,
+)
 
 
 def load_citation_context(
@@ -39,6 +43,18 @@ def load_citation_context(
             .order_by(DocumentChunk.chunk_index)
         ).all()
         document = anchor.document
+        table_context = None
+        table_id = (anchor.chunk_metadata or {}).get("table_id")
+        if table_id:
+            table = session.get(DocumentTable, UUID(str(table_id)))
+            if table is not None:
+                table_context = CitationContextTable(
+                    table_index=table.table_index,
+                    title=table.title,
+                    units=table.units,
+                    markdown=table.markdown,
+                    table_data=table.table_data,
+                )
         return CitationContextResponse(
             anchor_chunk_id=anchor.id,
             document_id=anchor.document_id,
@@ -47,6 +63,7 @@ def load_citation_context(
             form=document.form,
             filing_date=document.filing_date.isoformat(),
             source_url=document.source_url,
+            table=table_context,
             chunks=[
                 CitationContextChunk(
                     chunk_id=chunk.id,

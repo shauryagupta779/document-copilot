@@ -72,3 +72,35 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   return responseBody as T
 }
+
+export async function requestStream(path: string, options: RequestOptions = {}): Promise<Response> {
+  const url = `${env.apiBaseUrl}${path.startsWith('/') ? path : `/${path}`}`
+  const headers = new Headers({ Accept: 'text/event-stream' })
+  if (options.accessToken) headers.set('Authorization', `Bearer ${options.accessToken}`)
+  if (options.body !== undefined) headers.set('Content-Type', 'application/json')
+
+  let response: Response
+  try {
+    response = await fetch(url, {
+      method: options.method ?? 'POST',
+      headers,
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    })
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'Network request failed.'
+    throw new ApiError(message, null, true)
+  }
+
+  if (!response.ok) {
+    const responseText = await response.text()
+    let responseBody: unknown = responseText
+    try {
+      responseBody = JSON.parse(responseText) as unknown
+    } catch {
+      // Keep the server's plain-text error message.
+    }
+    throw new ApiError(getErrorMessage(responseBody), response.status)
+  }
+  if (!response.body) throw new ApiError('The chat stream was empty.', response.status)
+  return response
+}

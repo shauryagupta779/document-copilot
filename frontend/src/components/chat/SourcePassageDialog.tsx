@@ -116,6 +116,21 @@ export function SourcePassageDialog({ citation, onClose }: SourcePassageDialogPr
             {!currentLoad ? <p className="text-sm text-muted-foreground">Loading nearby source passages…</p> : null}
             {currentLoad?.error ? <p role="status" className="rounded-lg border bg-muted/40 p-3 text-sm text-muted-foreground">{currentLoad.error}</p> : null}
 
+            {currentLoad?.context?.table ? (
+              <section className="overflow-hidden rounded-xl border border-blue-200 bg-blue-50/50">
+                <div className="border-b border-blue-100 px-4 py-3">
+                  <p className="text-xs font-semibold uppercase tracking-wide text-blue-800">Normalized filing table</p>
+                  <p className="mt-1 text-sm font-medium text-slate-800">
+                    {currentLoad.context.table.title || 'Table ' + (currentLoad.context.table.table_index + 1)}
+                  </p>
+                  {currentLoad.context.table.units ? (
+                    <p className="mt-0.5 text-xs text-slate-500">Units: {currentLoad.context.table.units}</p>
+                  ) : null}
+                </div>
+                <pre className="max-h-80 overflow-auto p-4 text-xs leading-5 text-slate-700">{currentLoad.context.table.markdown}</pre>
+              </section>
+            ) : null}
+
             {sourceChunks.map((chunk) => (
               <section
                 key={chunk.chunk_id}

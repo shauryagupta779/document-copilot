@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { useNavigate } from 'react-router-dom'
 import {
   ArrowUp,
@@ -18,6 +18,7 @@ import { SourcePassageDialog, type SourceCitation } from '@/components/chat/Sour
 import { Button } from '@/components/ui/button'
 import { auth } from '@/lib/auth'
 import { api } from '@/lib/api'
+import { getChatThread, getChatThreads, type ChatStreamEvent, type ChatThreadSummary } from '@/lib/chat'
 import { ApiError } from '@/lib/http'
 
 type ChatMessage = {
@@ -27,14 +28,6 @@ type ChatMessage = {
   citations?: SourceCitation[]
 }
 
-type ChatTurnResponse = {
-  message: string
-  mode: 'grounded'
-  thread_id: string
-  citations: SourceCitation[]
-  insufficient_evidence: boolean
-}
-
 const suggestions = [
   'How did Apple describe its Services revenue?',
   'What supply chain risks did NVIDIA report?',
@@ -42,21 +35,54 @@ const suggestions = [
   'What changed in Microsoft’s AI disclosures?',
 ]
 
+function threadDate(value: string): string {
+  const date = new Date(value)
+  if (date.toDateString() === new Date().toDateString()) return 'Today'
+  return new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' }).format(date)
+}
+
 export function ChatPage() {
   const navigate = useNavigate()
   const { session } = useAuth()
   const [messages, setMessages] = useState<ChatMessage[]>([])
+  const [threads, setThreads] = useState<ChatThreadSummary[]>([])
+  const [isLoadingThreads, setIsLoadingThreads] = useState(true)
+  const [isLoadingHistory, setIsLoadingHistory] = useState(false)
+  const [threadListError, setThreadListError] = useState<string | null>(null)
   const [threadId, setThreadId] = useState<string | null>(null)
   const [selectedCitation, setSelectedCitation] = useState<SourceCitation | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [isSending, setIsSending] = useState(false)
+  const [pipelineStatus, setPipelineStatus] = useState('Searching filing passages…')
   const [isSigningOut, setIsSigningOut] = useState(false)
   const feedRef = useRef<HTMLDivElement>(null)
   const initials = session?.user.email?.slice(0, 1).toUpperCase() ?? 'A'
+  const activeThreadTitle = threads.find((thread) => thread.id === threadId)?.title
+
+  useEffect(() => {
+    let active = true
+    void getChatThreads()
+      .then((items) => {
+        if (active) {
+          setThreads(items)
+          setThreadListError(null)
+        }
+      })
+      .catch(() => {
+        if (active) setThreadListError('Could not load saved conversations.')
+      })
+      .finally(() => {
+        if (active) setIsLoadingThreads(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [])
 
   async function signOut() {
     setError(null)
+    setPipelineStatus('Searching filing passages…')
     setIsSigningOut(true)
     const { error: signOutError } = await auth.signOut()
     setIsSigningOut(false)
@@ -76,6 +102,28 @@ export function ChatPage() {
     setDraft('')
   }
 
+  async function openThread(thread: ChatThreadSummary) {
+    if (isSending || isLoadingHistory || thread.id === threadId) return
+    setIsLoadingHistory(true)
+    setSelectedCitation(null)
+    setError(null)
+    try {
+      const history = await getChatThread(thread.id)
+      setThreadId(history.thread_id)
+      setMessages(history.messages.map((message) => ({
+        id: message.id,
+        role: message.role,
+        content: message.content,
+        citations: message.citations,
+      })))
+      requestAnimationFrame(() => feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight }))
+    } catch (requestError) {
+      setError(requestError instanceof ApiError ? requestError.message : 'Could not open this conversation.')
+    } finally {
+      setIsLoadingHistory(false)
+    }
+  }
+
   async function sendMessage(text = draft) {
     const content = text.trim()
     if (!content || isSending) return
@@ -90,23 +138,40 @@ export function ChatPage() {
     requestAnimationFrame(() => feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight, behavior: 'smooth' }))
 
     try {
-      const response = await api.post<ChatTurnResponse>('/chat/turn', {
+      let assistantMessageId: string | null = null
+      for await (const event of api.stream<ChatStreamEvent>('/chat/stream', {
         message: content,
         ...(threadId ? { thread_id: threadId } : {}),
-      })
-      setThreadId(response.thread_id)
-      setMessages((current) => [
-        ...current,
-        {
-          id: crypto.randomUUID(),
-          role: 'assistant',
-          content: response.message,
-          citations: response.citations,
-        },
-      ])
+      })) {
+        if (event.type === 'status') {
+          setPipelineStatus(event.message)
+        } else if (event.type === 'start') {
+          setThreadId(event.thread_id)
+          assistantMessageId = crypto.randomUUID()
+          setMessages((current) => [...current, {
+            id: assistantMessageId!, role: 'assistant', content: '', citations: [],
+          }])
+        } else if (event.type === 'text_delta' && assistantMessageId) {
+          const id = assistantMessageId
+          setMessages((current) => current.map((message) => message.id === id
+            ? { ...message, content: message.content + event.delta }
+            : message))
+        } else if (event.type === 'citations' && assistantMessageId) {
+          const id = assistantMessageId
+          setMessages((current) => current.map((message) => message.id === id
+            ? { ...message, citations: event.citations }
+            : message))
+        } else if (event.type === 'error') {
+          throw new Error(event.message)
+        } else if (event.type === 'finish') {
+          void getChatThreads().then(setThreads).catch(() => setThreadListError('Could not refresh saved conversations.'))
+        }
+      }
     } catch (requestError) {
       const message = requestError instanceof ApiError
         ? requestError.message
+        : requestError instanceof Error
+          ? requestError.message
         : 'Could not reach the chat service. Check that the backend is running.'
       setError(message)
     } finally {
@@ -164,11 +229,35 @@ export function ChatPage() {
           </div>
         </div>
 
-        <div className="mt-8 px-5">
-          <p className="px-1 text-[10px] font-semibold tracking-[0.16em] text-slate-500 uppercase">Conversations</p>
-          <div className="mt-3 rounded-xl border border-dashed border-white/10 px-3 py-4 text-xs leading-5 text-slate-500">
-            <MessageSquareText className="mb-2 size-4 text-slate-400" aria-hidden="true" />
-            Your saved conversations will be available here.
+        <div className="mt-8 min-h-0 flex-1 overflow-y-auto px-4">
+          <div className="flex items-center justify-between px-1">
+            <p className="text-[10px] font-semibold tracking-[0.16em] text-slate-500 uppercase">Recent chats</p>
+            {threads.length ? <span className="text-[10px] text-slate-500">{threads.length}</span> : null}
+          </div>
+          <div className="mt-3 space-y-1">
+            {isLoadingThreads ? <p className="px-2 py-3 text-xs text-slate-500">Loading conversations…</p> : null}
+            {threadListError ? <p className="px-2 py-3 text-xs leading-5 text-rose-300" role="status">{threadListError}</p> : null}
+            {!isLoadingThreads && !threadListError && threads.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-white/10 px-3 py-4 text-xs leading-5 text-slate-500">
+                <MessageSquareText className="mb-2 size-4 text-slate-400" aria-hidden="true" />
+                Your saved conversations will appear here.
+              </div>
+            ) : null}
+            {threads.map((thread) => (
+              <button
+                key={thread.id}
+                type="button"
+                onClick={() => void openThread(thread)}
+                disabled={isSending || isLoadingHistory}
+                className={'group flex w-full items-start gap-2.5 rounded-xl px-2.5 py-2.5 text-left transition-colors disabled:opacity-50 ' + (thread.id === threadId ? 'bg-white/10 text-white' : 'text-slate-400 hover:bg-white/[0.06] hover:text-slate-100')}
+              >
+                <MessageSquareText className={'mt-0.5 size-3.5 shrink-0 ' + (thread.id === threadId ? 'text-blue-200' : 'text-slate-500')} aria-hidden="true" />
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-xs font-medium">{thread.title}</span>
+                  <span className="mt-1 block text-[10px] text-slate-500">{threadDate(thread.updated_at)}</span>
+                </span>
+              </button>
+            ))}
           </div>
         </div>
 
@@ -200,7 +289,7 @@ export function ChatPage() {
               <FileSearch className="size-4" aria-hidden="true" />
             </div>
             <div className="min-w-0">
-              <p className="truncate text-sm font-semibold tracking-tight">{threadId ? 'Research conversation' : 'New research chat'}</p>
+              <p className="truncate text-sm font-semibold tracking-tight">{threadId ? (activeThreadTitle ?? 'Research conversation') : 'New research chat'}</p>
               <p className="hidden text-[11px] text-slate-500 sm:block">SEC filing research · fiscal years 2021–2025</p>
             </div>
           </div>
@@ -218,8 +307,29 @@ export function ChatPage() {
           </div>
         </header>
 
+        {threads.length ? (
+          <div className="flex shrink-0 gap-2 overflow-x-auto border-b border-slate-200/70 bg-white px-3 py-2 md:hidden">
+            {threads.slice(0, 8).map((thread) => (
+              <button
+                key={thread.id}
+                type="button"
+                onClick={() => void openThread(thread)}
+                disabled={isSending || isLoadingHistory}
+                className={'max-w-48 shrink-0 truncate rounded-full border px-3 py-1.5 text-[11px] font-medium ' + (thread.id === threadId ? 'border-blue-200 bg-blue-50 text-blue-800' : 'border-slate-200 bg-white text-slate-600')}
+              >
+                {thread.title}
+              </button>
+            ))}
+          </div>
+        ) : null}
+
         <div ref={feedRef} className="min-h-0 flex-1 overflow-y-auto">
-          {messages.length === 0 ? (
+          {isLoadingHistory ? (
+            <div className="flex h-full items-center justify-center gap-3 text-sm text-slate-500" role="status">
+              <span className="size-4 animate-spin rounded-full border-2 border-slate-300 border-t-blue-700" />
+              Opening saved conversation…
+            </div>
+          ) : messages.length === 0 ? (
             <div className="mx-auto flex min-h-full w-full max-w-4xl flex-col items-center justify-center px-5 py-10 sm:px-8 sm:py-14">
               <div className="mb-5 flex items-center gap-2 rounded-full border border-blue-100 bg-blue-50 px-3 py-1.5 text-[11px] font-medium text-blue-800">
                 <Sparkles className="size-3.5" aria-hidden="true" /> Filing-grounded research
@@ -295,7 +405,7 @@ export function ChatPage() {
               {isSending ? (
                 <div className="flex items-center gap-3.5 text-sm text-slate-500" role="status" aria-live="polite">
                   <div className="grid size-8 shrink-0 place-items-center rounded-xl bg-[#14243a] text-blue-100"><FileSearch className="size-4" /></div>
-                  <span>Searching filings and checking source passages…</span>
+                  <span>{pipelineStatus}</span>
                   <span className="flex gap-1"><i className="size-1 animate-pulse rounded-full bg-blue-500" /><i className="size-1 animate-pulse rounded-full bg-blue-500 [animation-delay:150ms]" /><i className="size-1 animate-pulse rounded-full bg-blue-500 [animation-delay:300ms]" /></span>
                 </div>
               ) : null}

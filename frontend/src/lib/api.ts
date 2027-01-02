@@ -1,4 +1,4 @@
-import { request, type RequestOptions } from '@/lib/http'
+import { request, requestStream, type RequestOptions } from '@/lib/http'
 import { supabase } from '@/lib/supabase'
 
 type ReadOptions = Omit<RequestOptions, 'accessToken' | 'body' | 'method'>
@@ -24,4 +24,31 @@ export const api = {
 
   delete: <T>(path: string, options?: ReadOptions) =>
     withAuth<T>(path, { ...options, method: 'DELETE' }),
+
+  stream: async function* <T>(path: string, body?: unknown): AsyncGenerator<T> {
+    const { data } = await supabase.auth.getSession()
+    const response = await requestStream(path, {
+      accessToken: data.session?.access_token,
+      body,
+      method: 'POST',
+    })
+    const reader = response.body!.getReader()
+    const decoder = new TextDecoder()
+    let buffer = ''
+    try {
+      while (true) {
+        const { done, value } = await reader.read()
+        buffer += decoder.decode(value, { stream: !done })
+        const events = buffer.split(/\r?\n\r?\n/)
+        buffer = events.pop() ?? ''
+        for (const event of events) {
+          const dataLine = event.split(/\r?\n/).find((line) => line.startsWith('data:'))
+          if (dataLine) yield JSON.parse(dataLine.slice(5).trim()) as T
+        }
+        if (done) break
+      }
+    } finally {
+      reader.releaseLock()
+    }
+  },
 }

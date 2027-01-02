@@ -22,6 +22,8 @@ from docling_core.types.doc import (
 )
 from pydantic import ConfigDict
 
+from ingest.sec_tables import ExtractedTable, TableRow, extract_sec_tables
+
 DATA_DIR = Path(__file__).resolve().parents[2] / "data"
 DOWNLOADS_DIR = DATA_DIR / "downloads"
 MANIFEST_PATH = DATA_DIR / "markdown" / "manifest.json"
@@ -29,13 +31,26 @@ MANIFEST_PATH = DATA_DIR / "markdown" / "manifest.json"
 # gemini-embedding-001 accepts at most 2,048 tokens. A UTF-8 byte count is a
 # conservative token upper bound; cap it at 1,536 bytes to leave API headroom.
 CHUNK_MAX_TOKEN_BOUND = 1_536
-_PAGE_BREAK_RE = re.compile(r"page\s*-?\s*break\s*-?\s*after\s*:\s*always", re.IGNORECASE)
+_PAGE_BREAK_RE = re.compile(
+    r"page\s*-?\s*break\s*-?\s*after\s*:\s*always", re.IGNORECASE
+)
 _ITEM_SECTION_RE = re.compile(
     r"^\s*(ITEM\s+\d+[A-Z]?(?:\.\d+)?\.?)(?:\s*[-:|]?\s*)(.{0,180})$",
     re.IGNORECASE,
 )
 _IGNORED_TAGS = {"script", "style", "ix:hidden"}
-_BLOCK_TAGS = {"address", "article", "div", "h1", "h2", "h3", "h4", "li", "p", "section"}
+_BLOCK_TAGS = {
+    "address",
+    "article",
+    "div",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "li",
+    "p",
+    "section",
+}
 
 
 class Utf8ByteTokenizer(BaseTokenizer):
@@ -151,7 +166,9 @@ def _provenance(page: int, text: str) -> ProvenanceItem:
     )
 
 
-def _add_page_text(document: DoclingDocument, page_number: int, text_lines: list[str]) -> None:
+def _add_page_text(
+    document: DoclingDocument, page_number: int, text_lines: list[str]
+) -> None:
     if text_lines:
         text = "\n".join(text_lines)
         document.add_text(
@@ -171,9 +188,11 @@ def _page_labels(parser: _FilingPageParser) -> dict[int, str]:
             labels[logical_page] = "Cover"
         else:
             last_line = lines[-1] if lines else ""
-            is_contents = (
-                sum(bool(_ITEM_SECTION_RE.match(line)) for line in lines) >= 3
-                and any("CONTENTS" in line.upper() or "INDEX" == line.upper() for line in lines[:8])
+            is_contents = sum(
+                bool(_ITEM_SECTION_RE.match(line)) for line in lines
+            ) >= 3 and any(
+                "CONTENTS" in line.upper() or "INDEX" == line.upper()
+                for line in lines[:8]
             )
             match = re.fullmatch(r"(\d{1,3})\.?", last_line) or re.search(
                 r"(?:\||\s)(\d{1,3})\.?\s*$", last_line
@@ -181,7 +200,9 @@ def _page_labels(parser: _FilingPageParser) -> dict[int, str]:
             labels[logical_page] = (
                 "Contents"
                 if is_contents and re.fullmatch(r"\d{1,3}\.?", last_line)
-                else match.group(1) if match else f"HTML page {logical_page}"
+                else match.group(1)
+                if match
+                else f"HTML page {logical_page}"
             )
     return labels
 
@@ -199,7 +220,9 @@ def _section_heading(lines: list[str], index: int) -> tuple[str, bool] | None:
             title = candidate
             consumed_next_line = True
 
-    return " ".join(part for part in (match.group(1), title) if part), consumed_next_line
+    return " ".join(
+        part for part in (match.group(1), title) if part
+    ), consumed_next_line
 
 
 def _contents_entry_skip_count(lines: list[str], index: int) -> int:
@@ -346,7 +369,67 @@ def chunk_document(
                 },
             )
         )
+    if max_chunks is None and target_chunk_index is None:
+        for table in extract_sec_tables(html_path.read_text(encoding="utf-8")):
+            for row in table.rows:
+                row_texts = _table_row_chunk_texts(table, row)
+                for part_index, text in enumerate(row_texts):
+                    records.append(
+                        ChunkRecord(
+                            chunk_index=len(records),
+                            text=text,
+                            page=None,
+                            section=table.title,
+                            token_count=len(text.encode("utf-8")),
+                            chunk_metadata={
+                                **_filing_metadata(filing_metadata),
+                                "chunk_kind": "table_row",
+                                "table_index": table.table_index,
+                                "table_title": table.title,
+                                "row_label": row.label,
+                                "table_part": part_index,
+                                "table": table.to_dict(),
+                            },
+                        )
+                    )
     return records
+
+
+def _table_row_chunk_texts(table: ExtractedTable, row: TableRow) -> list[str]:
+    title = table.title or f"Table {table.table_index + 1}"
+    prefix = [title]
+    if table.units:
+        prefix.append(f"Units: {table.units}")
+    if table.footnotes:
+        prefix.extend(table.footnotes)
+
+    result: list[str] = []
+    selected_columns: list[str] = []
+    selected_values: list[str] = []
+
+    def render(columns: list[str], values: list[str]) -> str:
+        header = "| " + " | ".join(["Metric", *columns]) + " |"
+        separator = "| " + " | ".join("---" for _ in range(len(columns) + 1)) + " |"
+        body = "| " + " | ".join([row.label, *values]) + " |"
+        return "\n".join([*prefix, header, separator, body])
+
+    for column, cell in zip(table.columns[1:], row.cells, strict=True):
+        trial = render([*selected_columns, column.label], [*selected_values, cell.text])
+        if len(trial.encode("utf-8")) > CHUNK_MAX_TOKEN_BOUND and selected_columns:
+            result.append(render(selected_columns, selected_values))
+            selected_columns = []
+            selected_values = []
+            trial = render([column.label], [cell.text])
+        if len(trial.encode("utf-8")) > CHUNK_MAX_TOKEN_BOUND:
+            raise ValueError(
+                f"Normalized table row {row.label!r} exceeds the safe chunk bound "
+                "even when split into individual columns."
+            )
+        selected_columns.append(column.label)
+        selected_values.append(cell.text)
+    if selected_columns:
+        result.append(render(selected_columns, selected_values))
+    return result
 
 
 def chunk_document_hierarchical(html_path: Path) -> list[str]:
